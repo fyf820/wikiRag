@@ -1,0 +1,47 @@
+version: "3.8"
+
+services:
+  langfuse:
+    image: langfuse/langfuse:latest
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_LANGFUSE_SALT=${LANGFUSE_SALT:-change_this_salt_to_a_random_string}
+      - LANGFUSE_SALT=${LANGFUSE_SALT:-change_this_salt_to_a_random_string}
+      - NEXT_PUBLIC_LANGFUSE_SIGNING_KEY=${LANGFUSE_SIGNING_KEY:-change_this_signing_key_to_a_random_string}
+      - LANGFUSE_SIGNING_KEY=${LANGFUSE_SIGNING_KEY:-change_this_signing_key_to_a_random_string}
+      - DATABASE_URL=postgresql://langfuse:langfuse@db:5432/langfuse
+      - REDIS_URL=redis://redis:6379
+      - CLICKHOUSE_URL=http://default:changeme@localhost:8123
+      - CLICKHOUSE_MIGRATION_URL=clickhouse://default:changeme@localhost:9000/default
+      - NEXT_PUBLIC_CLICKHOUSE_URL=http://default:changeme@localhost:8123
+      - CLICKHOUSE_USER=default
+      - CLICKHOUSE_PASSWORD=changeme
+    depends_on:
+      - db
+      - redis
+    restart: unless-stopped
+
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      - POSTGRES_USER=langfuse
+      - POSTGRES_PASSWORD=langfuse
+      - POSTGRES_DB=langfuse
+    ports:
+      - "5432:5432"
+    volumes:
+      - langfuse-db:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - langfuse-redis:/data
+    restart: unless-stopped
+
+volumes:
+  langfuse-db:
+  langfuse-redis:
