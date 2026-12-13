@@ -168,9 +168,13 @@ def test_reference_answers_are_removed_before_generation(monkeypatch):
     prompts: list[str] = []
     generator = OllamaGenerator()
 
-    def generate(prompt: str, system: str) -> str:
+    def generate(prompt: str, system: str) -> tuple[str, int, int]:
         prompts.append(prompt)
-        return "Cane toad skin is toxic enough to kill a curious dog or cat [1]."
+        return (
+            "Cane toad skin is toxic enough to kill a curious dog or cat [1].",
+            0,
+            0,
+        )
 
     monkeypatch.setattr(generator, "_generate", generate)
     monkeypatch.setattr(

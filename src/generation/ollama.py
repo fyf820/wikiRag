@@ -90,7 +90,7 @@ class OllamaGenerator:
         system: str,
         *,
         response_format: str | None = None,
-    ) -> str:
+    ) -> tuple[str, int, int]:
         generation_options: dict[str, int | float] = {"temperature": self.temperature}
         if response_format == "json":
             generation_options.update(VERIFIER_GENERATION_OPTIONS)

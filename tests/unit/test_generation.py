@@ -98,7 +98,9 @@ def test_ollama_generate_sends_requested_response_format(monkeypatch):
     monkeypatch.setattr(ollama_module.request, "urlopen", open_request)
 
     assert generator._generate("prompt", "system", response_format="json") == (
-        '{"supported": true}'
+        '{"supported": true}',
+        0,
+        0,
     )
     assert captured["payload"]["format"] == "json"
 
@@ -109,7 +111,7 @@ def test_ollama_claim_verifier_accepts_boolean_json(monkeypatch):
 
     def generate(prompt, system, *, response_format=None):
         request_options["response_format"] = response_format
-        return '{"supported": true, "reason": "The passage states it."}'
+        return '{"supported": true, "reason": "The passage states it."}', 0, 0
 
     monkeypatch.setattr(
         generator,
@@ -129,7 +131,7 @@ def test_ollama_claim_verifier_rejects_invalid_json(monkeypatch):
     monkeypatch.setattr(
         generator,
         "_generate",
-        lambda prompt, system, *, response_format=None: "yes, it is supported",
+        lambda prompt, system, *, response_format=None: ("yes, it is supported", 0, 0),
     )
 
     with pytest.raises(RuntimeError, match="returned invalid JSON"):
@@ -142,7 +144,9 @@ def test_ollama_claim_verifier_recovers_supported_boolean_from_truncated_reason(
         generator,
         "_generate",
         lambda prompt, system, *, response_format=None: (
-            '{"supported": true, "reason": "The passage says \'a supported detail\''
+            '{"supported": true, "reason": "The passage says \'a supported detail\'',
+            0,
+            0,
         ),
     )
 
@@ -437,7 +441,9 @@ def test_generate_removes_claims_with_invalid_or_missing_citations(monkeypatch):
         "_generate",
         lambda prompt, system: (
             "The sky is blue [1]. Unsupported claim [1]. Unsupported claim [9]. "
-            "Uncited factual claim."
+            "Uncited factual claim.",
+            0,
+            0,
         ),
     )
     monkeypatch.setattr(
@@ -465,7 +471,7 @@ def test_generate_strips_citation_from_insufficient_evidence_abstention(monkeypa
     monkeypatch.setattr(
         generator,
         "_generate",
-        lambda prompt, system: "Evidence is missing. [1]",
+        lambda prompt, system: ("Evidence is missing. [1]", 0, 0),
     )
 
     generated = generator.generate("What is the bicycle serial number?", [context])
@@ -485,7 +491,7 @@ def test_generate_abstains_when_all_answer_claims_are_unverified(monkeypatch):
     monkeypatch.setattr(
         generator,
         "_generate",
-        lambda prompt, system: "The bicycle serial number is 12345 [1].",
+        lambda prompt, system: ("The bicycle serial number is 12345 [1].", 0, 0),
     )
 
     generated = generator.generate("What is the bicycle serial number?", [context])
