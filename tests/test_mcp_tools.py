@@ -13,10 +13,25 @@ from __future__ import annotations
 
 import asyncio
 import os
-import sys
 
-# Disable auth for local testing
+import pytest
+
+# Disable auth for local testing; reset before every test so leaked state
+# from other test files (e.g. test_mcp_server setting MCP_AUTH_TOKEN) does
+# not break these tests.
 os.environ.pop("MCP_AUTH_TOKEN", None)
+
+
+@pytest.fixture(autouse=True)
+def _reset_auth_state(monkeypatch: pytest.MonkeyPatch):
+    """Ensure each test runs with no auth configured, regardless of state
+    leaked by other test files (e.g. test_mcp_server setting MCP_AUTH_TOKEN)."""
+    monkeypatch.delenv("MCP_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("MCP_AUTH_ALLOW_ANON", raising=False)
+    from mcp_server.auth import set_current_token
+
+    set_current_token(None)
+
 
 from mcp_server.tools import (
     ingest_url,
