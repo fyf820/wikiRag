@@ -46,7 +46,7 @@ quietly breaks grounding. This project treats those as first-class problems:
   opt-in** (see results and limitations).
 - **Three evaluation layers** — 2,399-question retrieval baseline, a 500-question
   paired A/B on frozen samples, and a 50-case RAGAS / DeepEval answer-quality
-  pilot with staged human-style review tooling.
+  pilot with staged manual-review tooling. Labels remain provisional.
 - **CI quality gates** — `evals/test_rag_quality.py` baseline-relative
   regression thresholds plus `evals/test_fault_injection.py` prompt-grounding
   fault injection (red/green demo screenshots in `docs/images/`).
@@ -81,7 +81,7 @@ question ───────────────────────�
 
 ## Project layout
 
-- `src/api/` — HTTP API and request models
+- `src/api/` — reserved package for a future HTTP API (currently a placeholder)
 - `src/ingestion/` — document discovery, loading, and incremental updates
 - `src/chunking/` — document parsing and chunking strategies
 - `src/embeddings/` — embedding providers and batch indexing
@@ -185,8 +185,11 @@ regressions — **126 tests collected** (`py -3.12 -m pytest --collect-only -q`)
 CI runs them on every pull request and push to `main`.
 
 The `deterministic-evaluation` workflow runs on every pull request and push to
-`main`; `eval-gate.yml` is a manual workflow that scores frozen answer
-artifacts. Both are referenced at the top of this README as status badges.
+`main`; `eval-gate.yml` also runs on pull requests and pushes to `main`, and
+supports manual `workflow_dispatch`. Both workflows score checked-in artifacts:
+`eval-gate.yml` scores the frozen 50-case answer set against frozen contexts, so
+it is an artifact regression gate rather than a PR-generated answer blocker.
+Both are referenced at the top of this README as status badges.
 
 ### Evaluation CI gate (P1)
 
@@ -313,17 +316,25 @@ Stated plainly, because they are the parts a reviewer should check first:
   latency — one recorded reranked case took 2,595.95 seconds, an outlier that
   needs separate operational handling. Promotion is not recommended from the
   retrieval score alone.
-- **Quality thresholds are baseline-relative.** The 0.70 floors are
-  provisional and must be re-validated before being treated as production
-  quality bars.
+- **Quality thresholds are baseline-relative.** `evals/test_rag_quality.py`
+  fails only when a metric drops more than its tolerance below
+  `evals/baseline_scores.json`; there are no absolute 0.70 floors. The
+  baselines and tolerances are provisional and must be re-validated before
+  being treated as production quality bars.
 - **The eval gate is artifact-based.** `eval-gate.yml` scores checked-in
   answers against frozen contexts; it does not regenerate answers from the pull
-  request's own prompt/retrieval code. An end-to-end PR blocker that exercises
-  the changed RAG path on the 50-case set is still outstanding.
+  request's own prompt/retrieval code. `evals/` is currently gitignored, so a
+  clean checkout does not contain the frozen golden set/answers and the workflow
+  cannot be assumed green without restoring those artifacts. An end-to-end PR
+  blocker that exercises the changed RAG path on the 50-case set is still
+  outstanding.
 - **Local-only serving.** Generation runs through a local Ollama model; there is
   no production deployment, autoscaling, or multi-tenant API surface here.
-- **Outstanding tracing work.** Linking eval case IDs into spans, validating an
-  exporter end to end, and testing a controlled failure remain open (see
+- **Outstanding tracing work.** Evaluation `run_id`/`case_id` and safe
+  operational metadata are already attached to spans. A request-boundary ID,
+  generic redaction helper, MCP tool spans, an end-to-end exporter evidence
+  artifact, a sanitized trace walkthrough, and a controlled failure/retry test
+  remain open (see
   [observability plan](docs/planning/OBSERVABILITY_AND_MCP_IMPLEMENTATION_PLAN.md)).
 
 ## Related

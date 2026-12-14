@@ -70,7 +70,7 @@ question ───────────────────────�
 
 ## 项目结构
 
-- `src/api/` —— HTTP API 与请求模型
+- `src/api/` —— 为未来 HTTP API 预留的包（当前为空占位）
 - `src/ingestion/` —— 文档发现、加载与增量更新
 - `src/chunking/` —— 文档解析与分块策略
 - `src/embeddings/` —— 向量模型提供方与批量索引
@@ -169,8 +169,9 @@ py -3.12 -m pytest evals/test_fault_injection.py -q   # 提示词 grounding 故�
 （`py -3.12 -m pytest --collect-only -q`）；CI 会在每次 PR 与 push 到 `main` 时运行。
 
 `deterministic-evaluation` workflow 在每次 PR 与 push 到 `main` 时运行；
-`eval-gate.yml` 是手动 workflow，用于对冻结的答案产物评分。两者状态都以徽章形式
-显示在本 README 顶部。
+`eval-gate.yml` 也会在 PR 与 push 到 `main` 时触发，并支持手动 `workflow_dispatch`。
+两者都对已入库的产物评分：`eval-gate.yml` 用冻结上下文对 50 题冻结答案评分，
+因此它是产物回归门禁，而不是 PR 生成答案的阻塞门禁。两者状态都以徽章形式显示在本 README 顶部。
 
 ### 评估 CI 门禁（P1）
 
@@ -280,15 +281,18 @@ py -3.12 -m generation.local_rag "What is BM25 used for?" --run-id <run-uuid> --
 - **重排保持可选。** 它改善了配对检索指标，但会增加延迟 —— 有一次记录到的重排
   案例耗时 2,595.95 秒，这一离群值需要单独的运维处理。仅凭检索分数不建议将其
   提升为默认。
-- **质量阈值是相对基线的。** 0.70 分数线是暂定的，在被当作生产质量门槛前需要重新
-  验证。
+- **质量阈值是相对基线的。** `evals/test_rag_quality.py` 只会在某个指标相对
+  `evals/baseline_scores.json` 的下降超过容差时失败，不存在统一的 0.70 分数线。
+  基线和容差仍是暂定值，在被当作生产质量门槛前需要重新验证。
 - **评估门禁基于产物。** `eval-gate.yml` 对 checked-in 的答案与冻结上下文评分，
-  不会用 PR 自身的提示词/检索代码重新生成答案。一个端到端跑通变更后 RAG 路径的
-   PR 阻塞门禁仍未完成。
+  不会用 PR 自身的提示词/检索代码重新生成答案。当前 `evals/` 被 gitignore，干净
+  checkout 不包含冻结 golden set/答案，因此不能假定该 workflow 开箱即绿。一个端到端
+  跑通变更后 RAG 路径的 PR 阻塞门禁仍未完成。
 - **仅本地服务。** 生成通过本地 Ollama 模型完成；这里没有生产部署、自动扩缩容或
   多租户 API。
-- **追踪待办。** 将评估用例 ID 关联进 span、端到端验证导出器、以及受控故障测试
-  仍未完成（见 [可观测性计划](docs/planning/OBSERVABILITY_AND_MCP_IMPLEMENTATION_PLAN.md)）。
+- **追踪待办。** 评估 `run_id`/`case_id` 与安全的运行元数据已经写入 span；尚未完成的
+  是请求边界 ID、通用脱敏 helper、MCP tool span、可复核的端到端导出证据、脱敏 trace
+  演练和受控故障/重试测试（见 [可观测性计划](docs/planning/OBSERVABILITY_AND_MCP_IMPLEMENTATION_PLAN.md)）。
 
 ## 相关
 

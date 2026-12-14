@@ -2,13 +2,13 @@
 
 ## Status and scope
 
-- Observability: complete (metadata-only spans instrumented in the local RAG answer path; end-to-end Langfuse Cloud exporter validated end to end; token/cost/latency tracking integrated; data protection verified with tests)
-- Read-only MCP server: planned
+- Observability: **partially complete**. Metadata-only spans are instrumented in the local RAG answer path; Langfuse Cloud OTLP configuration is documented; token/cost/latency tracking is integrated; unit tests cover no-raw-content behavior. Not verified in this repo: end-to-end exporter evidence, request-boundary ID, generic redaction helper, MCP spans, sanitized walkthrough, and controlled failure/retry test.
+- MCP server: **partially complete**. FastMCP server exists with read tools plus write-capable `ingest_url`/`summarize`; it is not the first-release read-only server described below.
 - Repository: `ragAgent`
 - Intended order: stabilize evaluation identifiers and data-handling rules, implement tracing, then expose the existing knowledge base through MCP.
 - These phases add operational visibility and a tool interface; they do not replace the current RAG pipeline or retrieval/evaluation plans.
 
-The project roadmap's bounded, read-only MCP scope takes precedence over the broader portfolio PDF tool list for the first release. URL ingestion and other write-capable tools are explicitly deferred. Retrieval tuning and reranking remain a separate decision based on evaluation results.
+The project roadmap's bounded, read-only MCP scope remains the intended first-release security boundary. The current code includes URL ingestion and other write-capable tools, so those tools must be treated as unsafe or disabled until the mitigations below are implemented and tested. Retrieval tuning and reranking remain a separate decision based on evaluation results.
 
 ## Goals
 
@@ -42,11 +42,14 @@ Provide a standard, read-only interface to the existing retrieval and document d
 
 ### Implementation status summary
 
-Phase 6 observability is complete. End-to-end trace export to Langfuse Cloud was validated (spans appear in the Langfuse UI for `rag.answer`, `rag.retrieval.dense`, `rag.retrieval.bm25`, `rag.retrieval.rrf_fusion`, `rag.context.prepare`, `rag.generation`, `rag.llm.generate`).
+Phase 6 observability is partially complete. Opt-in spans are implemented for `rag.answer`, `rag.retrieval.dense`, `rag.retrieval.bm25`, `rag.retrieval.rrf_fusion`, optional `rag.retrieval.cross_encoder`, `rag.context.prepare`, `rag.generation`, and `rag.llm.generate`. Langfuse Cloud OTLP configuration is supported by code and unit tests. This repository does not contain an exported trace or Langfuse UI evidence artifact, so end-to-end export validation is not independently verifiable here.
 
-Remaining items (optional, not required to mark Phase 6 complete):
+Remaining items before marking Phase 6 complete:
+- Request-boundary/request ID in addition to evaluation run/case IDs
+- Generic redaction helper and documented data-retention policy
+- MCP tool-call spans and tool-to-RAG trace linkage
 - Controlled failure injection test (timeout/retry visible in traces)
-- Sanitized trace walkthrough documentation
+- Sanitized trace walkthrough with saved evidence
 
 ### Proposed design
 
@@ -91,11 +94,11 @@ Record only fields needed for diagnosis, such as stage duration, outcome/error c
 
 | Criterion | Status |
 |-----------|--------|
-| A single trace/request ID links all executed RAG stages; evaluation runs additionally retain their run/case IDs. | Done |
+| A single trace/request ID links all executed RAG stages; evaluation runs additionally retain their run/case IDs. | Partial: eval run/case IDs exist; no request-boundary ID |
 | Retrieval, context, generation, and citation-validation spans show status and duration, with source IDs and counts where applicable. | Done |
 | Provider-reported tokens and defensibly calculated cost appear when available; missing values remain explicitly unavailable. | Done |
 | A controlled timeout/retry is visible and attributable to the correct stage. | Optional (not yet implemented) |
-| Automated tests prove tracing disabled/enabled does not change the RAG result; exporter failures are surfaced through logging without changing the application result. | Done |
+| Automated tests prove tracing disabled/enabled does not change the RAG result; exporter failures are surfaced through logging without changing the application result. | Partial: no-op behavior tested; no exporter-failure test |
 | A trace review confirms no secrets or raw user/document content are exported by default. | Done |
 | A short walkthrough can identify the slow or failed stage, selected evidence identifiers, retries, and available token/cost data from a trace. | Optional (not yet documented) |
 
@@ -103,7 +106,7 @@ Record only fields needed for diagnosis, such as stage duration, outcome/error c
 
 ### Initial tool surface
 
-Implement only these three tools in the first release:
+Intended first release (read-only). Current code also registers write-capable tools that are outside this boundary:
 
 | Tool | Purpose | Required behavior |
 |---|---|---|
@@ -134,21 +137,21 @@ Use typed Pydantic input/output models and reuse existing application services. 
 ### Implementation sequence
 
 1. Identify and test the existing retrieval, document lookup, and collection-discovery interfaces; add only thin adapters where needed.
-2. Add the MCP server entry point and three read-only tools with typed schemas and bounded inputs/outputs.
+2. Keep the three read-only tools enabled by default; gate `ingest_url` and `summarize` behind an explicit unsafe/developer flag until their mitigations are implemented.
 3. Implement stdio mode and an example client configuration that uses local environment-specific paths without committing secrets.
-4. Add structured errors, tool-level authorization hooks, access logging, timeouts, and tracing/correlation integration.
-5. Add fixture tests for normal results, no results, invalid IDs/arguments, limit enforcement, backend errors, and denied access.
-6. Validate the server with MCP Inspector and one selected MCP client. Demonstrate a two-step `search_docs` → `get_doc` flow.
-7. Add Streamable HTTP only if there is a concrete client need; add authentication and authorization tests before enabling it.
+4. Add structured error codes, tool-level authorization hooks, access/audit logging, correlation IDs, bounded timeouts, and tracing/correlation integration.
+5. Add fixture tests for normal results, no results, invalid IDs/arguments, limit enforcement, backend errors, denied access, SSRF attempts, redirect attempts, and oversized input.
+6. Validate the server with MCP Inspector and one selected MCP client. Commit a screenshot/log/export as evidence and demonstrate a two-step `search_docs` → `get_doc` flow.
+7. Keep Streamable HTTP bound to localhost unless a concrete client need exists; add authentication and authorization tests before exposing it beyond localhost.
 
 ### MCP acceptance criteria
 
-- MCP Inspector and a selected client can call all three tools successfully over stdio.
-- A search result can be followed by `get_doc` using returned provenance identifiers.
-- Invalid, oversized, and unauthorized requests are rejected with structured errors and an auditable outcome.
-- Tests establish that the server cannot ingest, mutate, access arbitrary paths, or fetch arbitrary URLs.
-- Tool calls appear in traces when tracing is enabled and do not expose raw query/document contents by default.
-- If Streamable HTTP is included, unauthenticated and insufficiently authorized requests are rejected; otherwise the plan and README explicitly state it is not exposed.
+- MCP Inspector and a selected client can call all three tools successfully over stdio. Setup instructions exist; no evidence artifact is committed.
+- A search result can be followed by `get_doc` using returned provenance identifiers. Direct tool tests exist.
+- Invalid, oversized, and unauthorized requests are rejected with structured errors and an auditable outcome. Not implemented: structured error codes and audit log.
+- Tests establish that the server cannot ingest, mutate, access arbitrary paths, or fetch arbitrary URLs. Not implemented; write-capable tools are registered by default.
+- Tool calls appear in traces when tracing is enabled and do not expose raw query/document contents by default. Not implemented.
+- If Streamable HTTP is included, unauthenticated and insufficiently authorized requests are rejected; otherwise the plan and README explicitly state it is not exposed. Shared bearer token exists; no auth or authorization tests are committed.
 
 ## Order, dependencies, and decision gates
 
@@ -156,7 +159,8 @@ Use typed Pydantic input/output models and reuse existing application services. 
 2. Implement core spans and validate a local trace end to end.
 3. Implement the read-only stdio server on existing service interfaces.
 4. Add MCP trace spans and validate tool-to-RAG trace linkage.
-5. Decide separately whether HTTP transport is needed; do not add it solely to complete a checklist.
+5. Decide separately whether write tools are needed; do not enable `ingest_url`/`summarize` solely to complete a checklist.
+6. Decide separately whether HTTP transport is needed; do not add it solely to complete a checklist.
 
 Observability can begin before all live evaluation runs are complete once the identifiers and privacy policy are stable. The MCP server depends on existing retrieval/document interfaces, not on reranking or a new API. Neither effort changes the retrieval and answer evaluation labels or acceptance results. Reranking remains conditional on evaluation failure analysis.
 
@@ -168,3 +172,7 @@ Observability can begin before all live evaluation runs are complete once the id
 - A sanitized trace walkthrough and one controlled-failure review.
 - MCP Inspector/client evidence and a concise threat-model section in the README.
 - Updated `PROJECT_PLAN.md` status based on actual implementation and validation; do not mark a phase complete based on scaffolding alone.
+
+## Current status notes (2026-12-14)
+
+The items above are targets, not current achievements. Current gaps are tracked in `PROJECT_PLAN.md` and `README.md`: P1 is a frozen-artifact regression gate rather than a PR-generated-answer blocker; P2 lacks request IDs, generic masking, MCP spans, exporter evidence, walkthrough, and controlled failure; P3 registers write tools without the stated read-only security boundary.
