@@ -58,3 +58,5 @@ jobs:
         run: python -m pytest evals/test_rag_quality.py -q
       - name: Run fault-injection prompt guard
         run: python -m pytest evals/test_fault_injection.py -q
+      - name: Run agent reliability regression
+        run: python -m pytest tests/unit/test_reliability.py -q
