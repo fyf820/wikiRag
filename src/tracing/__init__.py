@@ -21,12 +21,24 @@ import base64
 from contextlib import contextmanager
 from typing import Any, Iterator
 
-from opentelemetry import trace
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
-from opentelemetry.trace import Status, StatusCode
+try:
+    from opentelemetry import trace
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+    from opentelemetry.trace import Status, StatusCode
+
+    _OTEL_AVAILABLE = True
+except Exception:  # pragma: no cover - exercised in minimal CI envs
+    trace = None  # type: ignore[assignment]
+    OTLPSpanExporter = None  # type: ignore[assignment,misc]
+    Resource = None  # type: ignore[assignment,misc]
+    TracerProvider = None  # type: ignore[assignment,misc]
+    BatchSpanProcessor = None  # type: ignore[assignment,misc]
+    Status = None  # type: ignore[assignment,misc]
+    StatusCode = None  # type: ignore[assignment,misc]
+    _OTEL_AVAILABLE = False
 
 LOGGER = logging.getLogger(__name__)
 
@@ -85,6 +97,9 @@ def configure_tracing() -> bool:
     global _configured, _provider, _processor
     if _configured:
         return True
+
+    if not _OTEL_AVAILABLE:
+        return False
 
     _load_env_file()
 
@@ -178,6 +193,10 @@ def get_langfuse() -> Any:
 @contextmanager
 def span(name: str, attributes: dict[str, Any] | None = None) -> Iterator[Any | None]:
     """Start an OpenTelemetry span compatible with Langfuse export."""
+    if not _OTEL_AVAILABLE or trace is None:
+        yield None
+        return
+
     tracer = trace.get_tracer("rag-agent")
     safe_attributes = {
         key: value
