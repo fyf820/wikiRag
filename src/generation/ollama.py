@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from urllib import error, request
 
@@ -16,6 +17,7 @@ from generation.answer_generator import (
     verify_claim_citations,
 )
 from generation.tracing_metrics import traced_llm_call
+from agent_eval.reliability import validate_output
 
 DEFAULT_SYSTEM_PROMPT = (
     "You are a citation-grounded research assistant. "
@@ -720,6 +722,33 @@ class OllamaGenerator:
             verified_answer,
             contexts,
         )
+
+        # Optional output validation gate (opt-in via env var so existing
+        # callers are unaffected). When enabled, high-risk answers are replaced
+        # with a safe abstention instead of being returned to the user.
+        if os.getenv("RAG_ENABLE_OUTPUT_VALIDATION", "0").lower() in {
+            "1",
+            "true",
+            "yes",
+        }:
+            _val_result = validate_output(
+                answer=verified_answer,
+                contexts=[
+                    {
+                        "citation_id": c.citation_id,
+                        "id": c.citation_id,
+                        "text": c.text,
+                    }
+                    for c in contexts
+                ],
+                question=question,
+            )
+            if not _val_result.passed:
+                verified_answer = (
+                    "I couldn't verify a supported answer from the retrieved passages. "
+                    f"(output validation: {_val_result.check_name})"
+                )
+
         return GeneratedAnswer(
             answer=verified_answer,
             citations=citations,
