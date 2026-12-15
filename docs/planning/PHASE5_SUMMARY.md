@@ -8,7 +8,7 @@ This is a review-friendly record of the Phase 5 work, key decisions, evidence, a
 - Ran matched retrieval-only experiments on a frozen 500-question sample and audited all 500 dataset-provided relevance candidates with local-model assistance plus user decisions on disputed cases.
 - Built reproducible staged answer-comparison tooling, including paste-ready online batches, JSONL validation, paired review files, and Ollama runs.
 - Kept cross-encoder reranking opt-in. The retrieval lift was small and based on provisional/AI-assisted labels; the answer comparisons do not establish an answer-quality improvement.
-- Started a 50-case RAGAS/DeepEval quality-gate effort. Its scores and thresholds remain exploratory, and GitHub Actions is not yet a PR blocker.
+- A 50-case RAGAS/DeepEval quality gate is wired into GitHub Actions and regenerates answers from PR generation code with frozen contexts. Scores and thresholds remain provisional.
 
 ## What was measured
 
@@ -82,9 +82,9 @@ The revision was made after inspecting the references, so it is a development it
 | Fixed 50-case answer-quality sample | Established; source references/labels are not all independently verified |
 | All six metrics on the full 50 cases | Not completed; the all-six run covered only the first 10 cases |
 | Threshold validation | Not completed; 0.70 floors are provisional and the small judge produced contradictory explanations |
-| PR-blocking end-to-end quality gate | Not completed; current GitHub workflow is manual and scores frozen answers |
+| PR-generated-answer quality gate | Partially completed; the workflow regenerates answers from PR generation code with frozen contexts, but retrieval is not regenerated and labels are provisional |
 
-The deterministic provider-free CI checks are separate from the judge-based quality gate. Do not describe the current workflow as an end-to-end PR blocker, or claim answer quality improved by a specific amount.
+The deterministic provider-free CI checks are separate from the judge-based quality gate. Do not describe the gate as covering retrieval changes or as a production quality bar, or claim answer quality improved by a specific amount.
 
 ## Resume-ready wording
 

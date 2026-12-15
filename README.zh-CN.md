@@ -170,9 +170,9 @@ py -3.12 -m pytest evals/test_fault_injection.py -q   # 提示词 grounding 故�
 
 `deterministic-evaluation` workflow 在每次 PR 与 push 到 `main` 时运行；
 `eval-gate.yml` 也会在 PR 与 push 到 `main` 时触发，并支持手动 `workflow_dispatch`。
-两者都对已入库的产物评分：`eval-gate.yml` 用冻结上下文对 50 题冻结答案评分，
-因此它是产物回归门禁，而不是 PR 生成答案的阻塞门禁。两者状态都以徽章形式显示在本 README 顶部。
-
+`eval-gate.yml` 会用 PR 的生成代码基于冻结 golden 上下文重新生成 50 题答案，
+再按相对基线的阈值评分；检索上下文仍是冻结的，因此检索改动尚未被该门禁覆盖。
+两者状态都以徽章形式显示在本 README 顶部。
 ### 评估 CI 门禁（P1）
 
 | 组件 | 文件 | 触发 |
@@ -284,11 +284,11 @@ py -3.12 -m generation.local_rag "What is BM25 used for?" --run-id <run-uuid> --
 - **质量阈值是相对基线的。** `evals/test_rag_quality.py` 只会在某个指标相对
   `evals/baseline_scores.json` 的下降超过容差时失败，不存在统一的 0.70 分数线。
   基线和容差仍是暂定值，在被当作生产质量门槛前需要重新验证。
-- **评估门禁基于产物。** `eval-gate.yml` 对 checked-in 的答案与冻结上下文评分，
-  不会用 PR 自身的提示词/检索代码重新生成答案。当前 `evals/` 被 gitignore，干净
-  checkout 不包含冻结 golden set/答案，因此不能假定该 workflow 开箱即绿。一个端到端
-  跑通变更后 RAG 路径的 PR 阻塞门禁仍未完成。
-- **仅本地服务。** 生成通过本地 Ollama 模型完成；这里没有生产部署、自动扩缩容或
+- **评估门禁会从 PR 代码重新生成答案。** `eval-gate.yml` 运行
+  `evals/regenerate_gate_answers.py`，用 PR 的 `OllamaGenerator` 和冻结 golden
+  上下文重建 `candidate_answers.jsonl`，然后用六项指标按相对基线阈值评分。
+  golden set、基线和门禁脚本已入库；生成的答案和报告是 workflow 产物。这是答案生成
+  回归检查，不是检索回归检查，分数仍是 provisional 的 LLM judge 估计。
   多租户 API。
 - **追踪待办。** 评估 `run_id`/`case_id` 与安全的运行元数据已经写入 span；尚未完成的
   是请求边界 ID、通用脱敏 helper、MCP tool span、可复核的端到端导出证据、脱敏 trace

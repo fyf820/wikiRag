@@ -1,0 +1,25 @@
+{
+  "baseline_run_id": "50-case-original-answers-v1",
+  "baseline_date": "2026-12-06",
+  "case_count": 50,
+  "judge_model": "qwen2.5:3b",
+  "embedding_model": "nomic-embed-text",
+  "metrics": {
+    "faithfulness": 0.598,
+    "answer_relevancy": 0.685,
+    "context_precision": 0.425,
+    "context_recall": 1.000,
+    "citation_support": 0.200,
+    "answer_completeness": 0.162
+  },
+  "measurement_scope": {
+    "faithfulness": "50 cases",
+    "answer_relevancy": "50 cases",
+    "answer_completeness": "50 cases",
+    "context_precision": "first 10 cases only",
+    "context_recall": "first 10 cases only",
+    "citation_support": "first 10 cases only"
+  },
+  "notes": "Baseline measured on original answers from the 50-case golden set using Ollama qwen2.5:3b judge. Context precision, context recall, and citation support were only measured on the first 10 cases in the all-six-metric diagnostic run — treat those as provisional. The context-reviewed revision (faithfulness 0.604, answer_relevancy 0.728, answer_completeness 0.202) was a development iteration made after inspecting references and is NOT the baseline.",
+  "source": "evals/quality_results-ollama-quality-sample-50-v1.json and evals/quality-sample-50-six-metrics-v1/result-batch-01-per-case.json"
+}

@@ -150,8 +150,16 @@ data/eval/
 data/results/
 data/documents/.gitkeep
 
-# Eval artifacts (large candidate answer files, quality results)
-evals/
+# Eval artifacts: keep only the files needed by the reproducible quality gate.
+# Large candidate-answer archives, batch directories, and ad-hoc results stay local.
+evals/*
+!evals/README.md
+!evals/golden_set.jsonl
+!evals/baseline_scores.json
+!evals/run_quality_eval.py
+!evals/test_rag_quality.py
+!evals/test_fault_injection.py
+!evals/regenerate_gate_answers.py
 
 # Scripts (phase-specific diagnostics)
 scripts/*.py

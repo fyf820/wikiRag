@@ -175,4 +175,4 @@ Observability can begin before all live evaluation runs are complete once the id
 
 ## Current status notes (2026-12-14)
 
-The items above are targets, not current achievements. Current gaps are tracked in `PROJECT_PLAN.md` and `README.md`: P1 is a frozen-artifact regression gate rather than a PR-generated-answer blocker; P2 lacks request IDs, generic masking, MCP spans, exporter evidence, walkthrough, and controlled failure; P3 registers write tools without the stated read-only security boundary.
+The items above are targets, not current achievements. Current gaps are tracked in `PROJECT_PLAN.md` and `README.md`: P1 regenerates answers from PR code with frozen contexts but still lacks retrieval regeneration, artifact upload, and human-adjudicated labels; P2 lacks request IDs, generic masking, MCP spans, exporter evidence, walkthrough, and controlled failure; P3 registers write tools without the stated read-only security boundary.

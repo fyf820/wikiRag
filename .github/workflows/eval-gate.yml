@@ -13,6 +13,7 @@ jobs:
     timeout-minutes: 360
     env:
       OLLAMA_JUDGE_MODEL: qwen2.5:3b
+      OLLAMA_ANSWER_MODEL: qwen2.5:7b
       OLLAMA_EMBEDDING_MODEL: nomic-embed-text
       OLLAMA_BASE_URL: http://localhost:11434
       DEEPEVAL_TELEMETRY_OPT_OUT: YES
@@ -34,12 +35,25 @@ jobs:
           done
           cat /tmp/ollama.log
           exit 1
-      - name: Pull local judge and embedding models
+      - name: Pull local answer, judge, and embedding models
         run: |
+          ollama pull "$OLLAMA_ANSWER_MODEL"
           ollama pull "$OLLAMA_JUDGE_MODEL"
           ollama pull "$OLLAMA_EMBEDDING_MODEL"
-      - name: Evaluate frozen answers with RAGAS and DeepEval
-        run: python -m evals.run_quality_eval --golden evals/golden_set.jsonl --answers evals/candidate_answers.jsonl --min-cases 50 --max-workers 1 --output evals/quality_results.json
+      - name: Regenerate the 50 answers with this PR's generation code
+        run: |
+          python -m evals.regenerate_gate_answers \
+            --golden evals/golden_set.jsonl \
+            --output evals/candidate_answers.jsonl \
+            --min-cases 50
+      - name: Score regenerated answers with RAGAS and DeepEval
+        run: |
+          python -m evals.run_quality_eval \
+            --golden evals/golden_set.jsonl \
+            --answers evals/candidate_answers.jsonl \
+            --min-cases 50 \
+            --max-workers 1 \
+            --output evals/quality_results.json
       - name: Enforce RAG quality thresholds
         run: python -m pytest evals/test_rag_quality.py -q
       - name: Run fault-injection prompt guard

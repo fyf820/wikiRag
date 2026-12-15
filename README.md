@@ -186,10 +186,11 @@ CI runs them on every pull request and push to `main`.
 
 The `deterministic-evaluation` workflow runs on every pull request and push to
 `main`; `eval-gate.yml` also runs on pull requests and pushes to `main`, and
-supports manual `workflow_dispatch`. Both workflows score checked-in artifacts:
-`eval-gate.yml` scores the frozen 50-case answer set against frozen contexts, so
-it is an artifact regression gate rather than a PR-generated answer blocker.
-Both are referenced at the top of this README as status badges.
+supports manual `workflow_dispatch`. `eval-gate.yml` regenerates the 50 answers
+with the pull request's generation code from the frozen golden contexts, then
+scores them against baseline-relative thresholds. Retrieval contexts remain
+frozen, so retrieval changes are not yet exercised by this gate. Both workflows
+are referenced at the top of this README as status badges.
 
 ### Evaluation CI gate (P1)
 
@@ -321,13 +322,13 @@ Stated plainly, because they are the parts a reviewer should check first:
   `evals/baseline_scores.json`; there are no absolute 0.70 floors. The
   baselines and tolerances are provisional and must be re-validated before
   being treated as production quality bars.
-- **The eval gate is artifact-based.** `eval-gate.yml` scores checked-in
-  answers against frozen contexts; it does not regenerate answers from the pull
-  request's own prompt/retrieval code. `evals/` is currently gitignored, so a
-  clean checkout does not contain the frozen golden set/answers and the workflow
-  cannot be assumed green without restoring those artifacts. An end-to-end PR
-  blocker that exercises the changed RAG path on the 50-case set is still
-  outstanding.
+- **The eval gate regenerates answers from PR code.** `eval-gate.yml` runs
+  `evals/regenerate_gate_answers.py` to rebuild `candidate_answers.jsonl` with
+  the PR's `OllamaGenerator` and the frozen golden contexts, then scores all six
+  metrics against baseline-relative thresholds. The golden set, baseline, and
+  gate scripts are tracked; regenerated answers and the report are workflow
+  artifacts. This is an answer-generation regression check: retrieval is still
+  frozen, and scores remain provisional LLM-judge estimates.
 - **Local-only serving.** Generation runs through a local Ollama model; there is
   no production deployment, autoscaling, or multi-tenant API surface here.
 - **Outstanding tracing work.** Evaluation `run_id`/`case_id` and safe
