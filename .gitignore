@@ -167,6 +167,7 @@ evals/*
 !evals/test_rag_quality.py
 !evals/test_fault_injection.py
 !evals/regenerate_gate_answers.py
+!evals/attacks.jsonl
 
 # Scripts (phase-specific diagnostics)
 scripts/*.py
