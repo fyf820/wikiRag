@@ -2,7 +2,7 @@
 
 Each function wraps existing ragAgent modules so the MCP server does not
 introduce a duplicate RAG backend. Import the function you want to change
-and edit it here — no need to touch server.py.
+and edit it here �?" no need to touch server.py.
 
 Dependencies:
     - retrieval.*  : hybrid search, BM25, vector store
@@ -15,7 +15,6 @@ Dependencies:
 from __future__ import annotations
 
 import re
-import urllib.request
 from typing import Any
 
 import numpy as np
@@ -34,6 +33,7 @@ from .config import (
     CHUNK_SIZE,
     DEFAULT_INDEX_PATH,
     INDEXES_DIR,
+    MCP_ENABLE_WRITE_TOOLS,
     SUMMARIZE_MAX_CONTEXT_CHARS,
 )
 from .models import (
@@ -48,7 +48,16 @@ from .models import (
     SummarizeInput,
     SummarizeOutput,
 )
+from .safety import McpToolError, audit_event, fetch_url_text
 from .state import _get_embedder, _get_ollama, _get_store
+
+
+def _require_write_tools_enabled(tool_name: str) -> None:
+    if not MCP_ENABLE_WRITE_TOOLS:
+        raise McpToolError(
+            "write_tools_disabled",
+            f"{tool_name} is disabled by default. Set MCP_ENABLE_WRITE_TOOLS=1 only in a trusted environment after review.",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -58,42 +67,49 @@ from .state import _get_embedder, _get_ollama, _get_store
 @require_auth("search_docs")
 async def search_docs(input: SearchDocsInput) -> SearchDocsOutput:
     """Search the knowledge base using hybrid retrieval (dense + BM25 + RRF)."""
-    store = _get_store()
-    embedder = _get_embedder()
+    try:
+        store = _get_store()
+        embedder = _get_embedder()
 
-    # Dense retrieval: embed the query and search the vector store
-    query_vector = np.asarray(
-        embedder.embed_texts([input.query]), dtype=np.float32
-    ).reshape(-1)
-    dense_results = store.search(query_vector, input.top_k * 2)
+        # Dense retrieval: embed the query and search the vector store
+        query_vector = np.asarray(
+            embedder.embed_texts([input.query]), dtype=np.float32
+        ).reshape(-1)
+        dense_results = store.search(query_vector, input.top_k * 2)
 
-    # BM25 retrieval over the same record set
-    bm25 = BM25(store.records)
-    bm25_results = bm25.search(input.query, input.top_k * 2)
+        # BM25 retrieval over the same record set
+        bm25 = BM25(store.records)
+        bm25_results = bm25.search(input.query, input.top_k * 2)
 
-    # Reciprocal Rank Fusion (constant 60, matching the project baseline)
-    fused = reciprocal_rank_fusion(
-        [dense_results, bm25_results],
-        top_k=input.top_k,
-    )
+        # Reciprocal Rank Fusion (constant 60, matching the project baseline)
+        fused = reciprocal_rank_fusion(
+            [dense_results, bm25_results],
+            top_k=input.top_k,
+        )
 
-    # Format results with provenance preserved
-    results = []
-    for result in fused:
-        results.append({
-            "id": str(result.get("id", "")),
-            "document_id": str(result.get("document_id", "")),
-            "chunk_id": str(result.get("id", "")),
-            "text": str(result.get("text", "")),
-            "score": float(result.get("score", 0.0)),
-            "rank": int(result.get("rank", 0)),
-            "metadata": {
-                k: v for k, v in result.items()
-                if k not in {"id", "document_id", "text", "score", "rank"}
-            },
-        })
-
-    return SearchDocsOutput(results=results)
+        # Format results with provenance preserved
+        results = []
+        for result in fused:
+            results.append({
+                "id": str(result.get("id", "")),
+                "document_id": str(result.get("document_id", "")),
+                "chunk_id": str(result.get("id", "")),
+                "text": str(result.get("text", "")),
+                "score": float(result.get("score", 0.0)),
+                "rank": int(result.get("rank", 0)),
+                "metadata": {
+                    k: v for k, v in result.items()
+                    if k not in {"id", "document_id", "text", "score", "rank"}
+                },
+            })
+        audit_event("search_docs", "ok", query_len=len(input.query), top_k=input.top_k, result_count=len(results))
+        return SearchDocsOutput(results=results)
+    except McpToolError:
+        audit_event("search_docs", "error", query_len=len(input.query), top_k=input.top_k)
+        raise
+    except Exception as exc:  # noqa: BLE001
+        audit_event("search_docs", "error", query_len=len(input.query), top_k=input.top_k, error_type=type(exc).__name__)
+        raise McpToolError("search_failed", "Search failed") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -103,31 +119,39 @@ async def search_docs(input: SearchDocsInput) -> SearchDocsOutput:
 @require_auth("get_doc")
 async def get_doc(input: GetDocInput) -> GetDocOutput:
     """Retrieve a full document by id."""
-    store = _get_store()
+    try:
+        store = _get_store()
 
-    # First try to match by document_id (parent document), then by id (chunk)
-    matched_record = None
-    for record in store.records:
-        if str(record.get("document_id", "")) == input.doc_id:
-            matched_record = record
-            break
-    if matched_record is None:
+        # First try to match by document_id (parent document), then by id (chunk)
+        matched_record = None
         for record in store.records:
-            if str(record.get("id", "")) == input.doc_id:
+            if str(record.get("document_id", "")) == input.doc_id:
                 matched_record = record
                 break
+        if matched_record is None:
+            for record in store.records:
+                if str(record.get("id", "")) == input.doc_id:
+                    matched_record = record
+                    break
 
-    if matched_record is not None:
-        return GetDocOutput(
-            doc_id=input.doc_id,
-            text=str(matched_record.get("text", "")),
-            metadata={
-                k: v for k, v in matched_record.items()
-                if k not in {"id", "document_id", "text"}
-            },
-        )
+        if matched_record is not None:
+            audit_event("get_doc", "ok", doc_id=input.doc_id)
+            return GetDocOutput(
+                doc_id=input.doc_id,
+                text=str(matched_record.get("text", "")),
+                metadata={
+                    k: v for k, v in matched_record.items()
+                    if k not in {"id", "document_id", "text"}
+                },
+            )
 
-    raise ValueError(f"Document not found: {input.doc_id}")
+        audit_event("get_doc", "not_found", doc_id=input.doc_id)
+        raise McpToolError("doc_not_found", "Document not found", details={"doc_id": input.doc_id})
+    except McpToolError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        audit_event("get_doc", "error", doc_id=input.doc_id, error_type=type(exc).__name__)
+        raise McpToolError("get_doc_failed", "Document lookup failed") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -137,12 +161,17 @@ async def get_doc(input: GetDocInput) -> GetDocOutput:
 @require_auth("list_collections")
 async def list_collections(_input: ListCollectionsInput) -> ListCollectionsOutput:
     """List available document collections/indexes."""
-    collections = []
-    if INDEXES_DIR.exists():
-        for entry in sorted(INDEXES_DIR.iterdir()):
-            if entry.is_dir() and (entry / "vectors.npy").exists() and (entry / "records.jsonl").exists():
-                collections.append(entry.name)
-    return ListCollectionsOutput(collections=collections)
+    try:
+        collections = []
+        if INDEXES_DIR.exists():
+            for entry in sorted(INDEXES_DIR.iterdir()):
+                if entry.is_dir() and (entry / "vectors.npy").exists() and (entry / "records.jsonl").exists():
+                    collections.append(entry.name)
+        audit_event("list_collections", "ok", collection_count=len(collections))
+        return ListCollectionsOutput(collections=collections)
+    except Exception as exc:  # noqa: BLE001
+        audit_event("list_collections", "error", error_type=type(exc).__name__)
+        raise McpToolError("list_collections_failed", "Failed to list collections") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -151,41 +180,40 @@ async def list_collections(_input: ListCollectionsInput) -> ListCollectionsOutpu
 
 @require_auth("ingest_url")
 async def ingest_url(input: IngestUrlInput) -> IngestUrlOutput:
-    """Ingest a URL into the knowledge base (review source safety before enabling).
+    """Ingest a URL into the knowledge base (disabled by default).
 
-    WARNING: Before enabling in production, add source-safety controls such as
-    a domain allowlist, content-size limits, and malicious-content scanning.
+    Safety controls (when enabled): MCP_ENABLE_WRITE_TOOLS=1, host allowlist,
+    http/https only, private-network blocking, redirect revalidation, timeout,
+    max response size, and audit logging. This is still not a hardened
+    production ingestion pipeline.
     """
-    # Fetch the URL content
+    _require_write_tools_enabled("ingest_url")
+    audit_event("ingest_url", "start", url=input.url)
+
     try:
-        with urllib.request.urlopen(input.url, timeout=30) as response:
-            html = response.read().decode("utf-8", errors="replace")
-    except Exception as exc:  # noqa: BLE001 - surface fetch errors to the client
-        return IngestUrlOutput(
-            url=input.url,
-            status=f"error: failed to fetch URL ({exc})",
-        )
+        final_url, html = fetch_url_text(input.url)
+    except McpToolError as exc:
+        audit_event("ingest_url", "blocked", url=input.url, code=exc.code)
+        raise
 
     # Crude HTML-to-text conversion (strip tags and collapse whitespace)
     text = re.sub(r"<[^>]+>", " ", html)
     text = re.sub(r"\s+", " ", text).strip()
 
     if not text:
-        return IngestUrlOutput(
-            url=input.url,
-            status="error: no extractable text",
-        )
+        audit_event("ingest_url", "error", url=input.url, code="no_extractable_text")
+        raise McpToolError("no_extractable_text", "No extractable text found at URL")
 
     # Chunk using the project's existing chunk_document (paragraph-aware,
     # 800 chars / 100 overlap baseline). Produces proper document records.
-    base_id = f"ingest-{abs(hash(input.url))}"
+    base_id = f"ingest-{abs(hash(final_url))}"
     document = {
         "id": base_id,
         "text": text,
         "source_dataset": "ingest_url",
         "source_split": "ingest",
         "source_row": 0,
-        "metadata": {"source_url": input.url},
+        "metadata": {"source_url": final_url},
     }
     chunk_dicts = chunk_document(document, chunk_size=CHUNK_SIZE, overlap=CHUNK_OVERLAP)
 
@@ -203,20 +231,21 @@ async def ingest_url(input: IngestUrlInput) -> IngestUrlOutput:
             "document_id": chunk["document_id"],
             "chunk_index": chunk["chunk_index"],
             "text": chunk["text"],
-            "source_url": input.url,
+            "source_url": final_url,
             "metadata": {
                 **chunk.get("metadata", {}),
-                "source_url": input.url,
+                "source_url": final_url,
                 "chunk_index": chunk["chunk_index"],
             },
         })
 
     # Add to the in-memory store and persist to disk
     store.add(records, vectors)
-    store.save(DEFAULT_INDEX_PATH, {"source": "ingest_url", "url": input.url})
+    store.save(DEFAULT_INDEX_PATH, {"source": "ingest_url", "url": final_url})
 
+    audit_event("ingest_url", "ok", url=input.url, final_url=final_url, chunks_created=len(chunk_dicts))
     return IngestUrlOutput(
-        url=input.url,
+        url=final_url,
         doc_id=base_id,
         chunks_created=len(chunk_dicts),
         status="ok",
@@ -229,7 +258,10 @@ async def ingest_url(input: IngestUrlInput) -> IngestUrlOutput:
 
 @require_auth("summarize")
 async def summarize(input: SummarizeInput) -> SummarizeOutput:
-    """Summarize text or a document using the existing generation path."""
+    """Summarize text or a document using the existing generation path (disabled by default)."""
+    _require_write_tools_enabled("summarize")
+    audit_event("summarize", "start", has_text=bool(input.text), doc_id=input.doc_id, max_length=input.max_length)
+
     # Resolve the text to summarize
     if input.text:
         text_to_summarize = input.text
@@ -241,9 +273,10 @@ async def summarize(input: SummarizeInput) -> SummarizeOutput:
                 text_to_summarize = str(record.get("text", ""))
                 break
         if not text_to_summarize:
-            raise ValueError(f"Document not found: {input.doc_id}")
+            audit_event("summarize", "not_found", doc_id=input.doc_id)
+            raise McpToolError("doc_not_found", "Document not found", details={"doc_id": input.doc_id})
     else:
-        raise ValueError("Either text or doc_id must be provided")
+        raise McpToolError("invalid_input", "Either text or doc_id must be provided")
 
     # Truncate to a manageable size for the LLM context window
     if len(text_to_summarize) > SUMMARIZE_MAX_CONTEXT_CHARS:
@@ -258,10 +291,17 @@ async def summarize(input: SummarizeInput) -> SummarizeOutput:
         metadata={"source": "summarize"},
     )
 
-    ollama = _get_ollama()
-    answer = ollama.generate(
-        f"Summarize the following text in approximately {input.max_length} words.",
-        [context],
-    )
+    try:
+        ollama = _get_ollama()
+        answer = ollama.generate(
+            f"Summarize the following text in approximately {input.max_length} words.",
+            [context],
+        )
+    except McpToolError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        audit_event("summarize", "error", error_type=type(exc).__name__)
+        raise McpToolError("summarize_failed", "Summarization failed") from exc
 
+    audit_event("summarize", "ok", summary_chars=len(answer.answer))
     return SummarizeOutput(summary=answer.answer)

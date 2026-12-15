@@ -8,7 +8,9 @@ sentence-transformers/huggingface_hub is incompatible in this environment.
 
 from __future__ import annotations
 
+import io
 import os
+import socket
 
 import pytest
 
@@ -22,12 +24,13 @@ from mcp_server.models import (
     SearchDocsInput,
     SummarizeInput,
 )
+from mcp_server.safety import McpToolError
 from mcp_server.tools import (
+    get_doc,
     ingest_url,
     list_collections,
     search_docs,
     summarize,
-    get_doc,
 )
 
 
@@ -80,23 +83,97 @@ async def test_get_doc() -> None:
 
 @pytest.mark.skipif(not EMBEDDER_AVAILABLE, reason="sentence-transformers/huggingface_hub incompatible")
 @pytest.mark.asyncio
-async def test_summarize() -> None:
-    result = await summarize(
-        SummarizeInput(
-            text="The Model Context Protocol is an open standard for connecting AI to tools.",
-            max_length=50,
+async def test_summarize_requires_explicit_enable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MCP_ENABLE_WRITE_TOOLS", "0")
+    # reload config-driven guard by patching module constant
+    from mcp_server import tools as tools_mod
+
+    monkeypatch.setattr(tools_mod, "MCP_ENABLE_WRITE_TOOLS", False)
+    with pytest.raises(McpToolError) as exc:
+        await summarize(
+            SummarizeInput(
+                text="The Model Context Protocol is an open standard for connecting AI to tools.",
+                max_length=50,
+            )
         )
-    )
-    assert len(result.summary) > 0
+    assert exc.value.code == "write_tools_disabled"
 
 
 @pytest.mark.skipif(not EMBEDDER_AVAILABLE, reason="sentence-transformers/huggingface_hub incompatible")
 @pytest.mark.asyncio
-async def test_ingest_url_network_error() -> None:
-    """ingest_url should return an error status when network is unavailable."""
-    result = await ingest_url(IngestUrlInput(url="https://example.com"))
-    assert result.status == "ok" or result.status.startswith("error:")
-    assert result.url == "https://example.com"
+async def test_ingest_url_disabled_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mcp_server import tools as tools_mod
+
+    monkeypatch.setattr(tools_mod, "MCP_ENABLE_WRITE_TOOLS", False)
+    with pytest.raises(McpToolError) as exc:
+        await ingest_url(IngestUrlInput(url="https://example.com"))
+    assert exc.value.code == "write_tools_disabled"
+
+
+@pytest.mark.asyncio
+async def test_ingest_url_rejects_non_allowlisted_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mcp_server import tools as tools_mod
+
+    monkeypatch.setattr(tools_mod, "MCP_ENABLE_WRITE_TOOLS", True)
+    monkeypatch.setenv("MCP_INGEST_ALLOWLIST", "docs.example.com")
+    with pytest.raises(McpToolError) as exc:
+        await ingest_url(IngestUrlInput(url="https://evil.example.org/page"))
+    assert exc.value.code == "url_not_allowlisted"
+
+
+@pytest.mark.asyncio
+async def test_ingest_url_blocks_private_network_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mcp_server import safety as safety_mod
+    from mcp_server import tools as tools_mod
+
+    monkeypatch.setattr(tools_mod, "MCP_ENABLE_WRITE_TOOLS", True)
+    monkeypatch.setenv("MCP_INGEST_ALLOWLIST", "example.com")
+    monkeypatch.setenv("MCP_INGEST_BLOCK_PRIVATE_NETWORKS", "1")
+
+    def fake_getaddrinfo(host, port, type=socket.SOCK_STREAM):  # noqa: A002, ANN001
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+
+    monkeypatch.setattr(safety_mod.socket, "getaddrinfo", fake_getaddrinfo)
+    with pytest.raises(McpToolError) as exc:
+        await ingest_url(IngestUrlInput(url="https://example.com"))
+    assert exc.value.code == "blocked_private_network"
+
+
+@pytest.mark.asyncio
+async def test_ingest_url_enforces_max_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mcp_server import safety as safety_mod
+    from mcp_server import tools as tools_mod
+
+    monkeypatch.setattr(tools_mod, "MCP_ENABLE_WRITE_TOOLS", True)
+    monkeypatch.setenv("MCP_INGEST_ALLOWLIST", "example.com")
+    monkeypatch.setenv("MCP_INGEST_BLOCK_PRIVATE_NETWORKS", "0")
+    monkeypatch.setenv("MCP_INGEST_MAX_BYTES", "32")
+
+    class FakeResponse:
+        status = 200
+        headers = {"Content-Length": "100"}
+
+        def getcode(self):
+            return 200
+
+        def read(self, n=-1):
+            return b"<html>" + b"a" * 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    class FakeOpener:
+        def open(self, request, timeout=0):  # noqa: ANN001
+            return FakeResponse()
+
+    monkeypatch.setattr(safety_mod, "_NoRedirect", object)
+    monkeypatch.setattr(safety_mod.urllib.request, "build_opener", lambda *a, **k: FakeOpener())
+    with pytest.raises(McpToolError) as exc:
+        await ingest_url(IngestUrlInput(url="https://example.com"))
+    assert exc.value.code == "content_too_large"
 
 
 # ---------------------------------------------------------------------------

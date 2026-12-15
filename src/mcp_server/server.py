@@ -17,6 +17,7 @@ import os
 from fastmcp import FastMCP
 
 from .auth import load_auth_config, set_current_token
+from .config import MCP_ENABLE_WRITE_TOOLS
 from .models import (
     GetDocInput,
     GetDocOutput,
@@ -45,8 +46,9 @@ mcp = FastMCP("rag-agent-knowledge-base")
 mcp.tool(search_docs)
 mcp.tool(get_doc)
 mcp.tool(list_collections)
-mcp.tool(ingest_url)
-mcp.tool(summarize)
+if MCP_ENABLE_WRITE_TOOLS:
+    mcp.tool(ingest_url)
+    mcp.tool(summarize)
 
 
 def run_stdio(token: str | None = None) -> None:

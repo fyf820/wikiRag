@@ -1,6 +1,6 @@
 """Pydantic input/output models for MCP tools.
 
-These define the contract for each tool — what goes in and what comes out.
+These define the contract for each tool �?" what goes in and what comes out.
 Edit here to add, remove, or change tool parameters.
 """
 
@@ -39,7 +39,7 @@ class ListCollectionsOutput(BaseModel):
 
 
 class IngestUrlInput(BaseModel):
-    url: str = Field(..., description="URL to ingest into the knowledge base")
+    url: str = Field(..., description="URL to ingest (must be allowlisted; write tools disabled by default)")
 
 
 class IngestUrlOutput(BaseModel):
