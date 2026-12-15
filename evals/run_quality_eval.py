@@ -108,6 +108,19 @@ def opencode_server_generate(
     return text
 
 
+def _measure_with_retry(metric, case, retries: int = 3):
+    """Run a DeepEval metric.measure with retries; return (score, reason) or (None, err)."""
+    last_exc = None
+    for attempt in range(retries):
+        try:
+            metric.measure(case)
+            return float(metric.score or 0.0), metric.reason
+        except Exception as exc:  # noqa: BLE001 - degrade gracefully
+            last_exc = exc
+            print(f"DeepEval measure failed (attempt {attempt + 1}/{retries}): {exc!r}", flush=True)
+    return None, str(last_exc)
+
+
 def evaluate(
     golden_path: Path,
     answers_path: Path,
@@ -118,6 +131,7 @@ def evaluate(
     max_workers: int = 1,
     provider: str = "ollama",
     metrics: list[str] | None = None,
+    resume: bool = False,
 ) -> dict[str, Any]:
     run_id = str(uuid.uuid4())
     run_started_at = datetime.now(timezone.utc).isoformat()
@@ -218,6 +232,19 @@ def evaluate(
     if len(by_id) != len(golden) or len(answer_map) != len(answers):
         raise ValueError("Duplicate case_id in input")
     selected = [row for row in golden if str(row["case_id"]) in answer_map]
+    previous_per_case: list[dict[str, Any]] = []
+    if resume and output_path.exists():
+        try:
+            previous = json.loads(output_path.read_text(encoding="utf-8"))
+            completed_ids = {str(cid) for cid in previous.get("case_ids", [])}
+            previous_per_case = previous.get("per_case", [])
+        except Exception:  # noqa: BLE001 - unreadable resume file; start fresh
+            completed_ids = set()
+            previous_per_case = []
+        if completed_ids:
+            selected = [row for row in selected if str(row["case_id"]) not in completed_ids]
+    else:
+        completed_ids = set()
     if limit is not None:
         if limit < 1:
             raise ValueError("--limit must be positive")
@@ -374,30 +401,64 @@ def evaluate(
         ragas_metric_map[name] for name in selected_metrics if name in ragas_metric_map
     ]
     if selected_ragas_metrics:
-        ragas_rows = ragas_evaluate(
-            Dataset.from_list(records),
-            metrics=selected_ragas_metrics,
-            llm=ragas_llm,
-            embeddings=embeddings,
-            run_config=RunConfig(timeout=600, max_retries=1, max_workers=max_workers),
-            raise_exceptions=True,
-        ).to_pandas()
-        ragas_means = {
-            name: float(ragas_rows[name].mean())
-            for name in selected_metrics if name in ragas_metric_map
-        }
-        ragas_per_case = [
-            {
-                name: (
-                    float(ragas_rows.iloc[index][name])
-                    if math.isfinite(float(ragas_rows.iloc[index][name]))
-                    else None
-                )
-                for name in selected_metrics
-                if name in ragas_metric_map
+        def _eval_case_records(case_records):
+            return ragas_evaluate(
+                Dataset.from_list(case_records),
+                metrics=selected_ragas_metrics,
+                llm=ragas_llm,
+                embeddings=embeddings,
+                run_config=RunConfig(timeout=600, max_retries=1, max_workers=max_workers),
+                raise_exceptions=True,
+            ).to_pandas()
+
+        ragas_means = {name: 0.0 for name in selected_metrics if name in ragas_metric_map}
+        ragas_per_case = [{} for _ in selected]
+        try:
+            ragas_rows = _eval_case_records(records)
+            ragas_means = {
+                name: float(ragas_rows[name].mean())
+                for name in selected_metrics if name in ragas_metric_map
             }
-            for index in range(len(selected))
-        ]
+            ragas_per_case = [
+                {
+                    name: (
+                        float(ragas_rows.iloc[index][name])
+                        if math.isfinite(float(ragas_rows.iloc[index][name]))
+                        else None
+                    )
+                    for name in selected_metrics
+                    if name in ragas_metric_map
+                }
+                for index in range(len(selected))
+            ]
+        except Exception as batch_exc:  # noqa: BLE001 - degrade to per-case retry
+            print(f"RAGAS batch failed ({batch_exc!r}); retrying per case", flush=True)
+            for index, rec in enumerate(records):
+                try:
+                    row = _eval_case_records([rec]).iloc[0]
+                    for name in selected_metrics:
+                        if name not in ragas_metric_map:
+                            continue
+                        try:
+                            val = float(row[name])
+                            ragas_per_case[index][name] = val if math.isfinite(val) else None
+                        except Exception:
+                            ragas_per_case[index][name] = None
+                except Exception:
+                    for name in selected_metrics:
+                        if name in ragas_metric_map:
+                            ragas_per_case[index][name] = None
+            present = [
+                p for p in ragas_per_case
+                if any(v is not None for v in p.values())
+            ]
+            ragas_means = {
+                name: (
+                    sum(p.get(name) for p in present if p.get(name) is not None)
+                    / max(1, sum(1 for p in present if p.get(name) is not None))
+                )
+                for name in selected_metrics if name in ragas_metric_map
+            }
     else:
         ragas_means = {}
         ragas_per_case = [{} for _ in selected]
@@ -517,6 +578,13 @@ def evaluate(
         }
         for index, item in enumerate(selected)
     ]
+    # Merge previously completed cases (resume) into the report.
+    merged_ids = {str(p.get("case_id")) for p in per_case_results}
+    for prev in previous_per_case:
+        cid = str(prev.get("case_id"))
+        if cid and cid not in merged_ids:
+            per_case_results.append(prev)
+            merged_ids.add(cid)
     for index, item in enumerate(selected):
         case = LLMTestCase(
             input=item["question"],
@@ -525,26 +593,53 @@ def evaluate(
             retrieval_context=item["contexts"],
         )
         if citation_metric is not None:
-            citation_metric.measure(case)
-            score = float(citation_metric.score or 0.0)
-            citation_scores.append(score)
-            per_case_results[index]["deepeval"]["citation_support"] = score
-            per_case_results[index]["judge_reasons"]["citation_support"] = citation_metric.reason
+            score, reason = _measure_with_retry(citation_metric, case)
+            if score is None:
+                citation_scores.append(0.0)
+                per_case_results[index]["deepeval"]["citation_support"] = None
+                per_case_results[index]["judge_reasons"]["citation_support"] = reason
+            else:
+                citation_scores.append(score)
+                per_case_results[index]["deepeval"]["citation_support"] = score
+                per_case_results[index]["judge_reasons"]["citation_support"] = reason
         if completeness_metric is not None:
-            completeness_metric.measure(case)
-            score = float(completeness_metric.score or 0.0)
-            completeness_scores.append(score)
-            per_case_results[index]["deepeval"]["answer_completeness"] = score
-            per_case_results[index]["judge_reasons"]["answer_completeness"] = completeness_metric.reason
+            score, reason = _measure_with_retry(completeness_metric, case)
+            if score is None:
+                completeness_scores.append(0.0)
+                per_case_results[index]["deepeval"]["answer_completeness"] = None
+                per_case_results[index]["judge_reasons"]["answer_completeness"] = reason
+            else:
+                completeness_scores.append(score)
+                per_case_results[index]["deepeval"]["answer_completeness"] = score
+                per_case_results[index]["judge_reasons"]["answer_completeness"] = reason
+
+    # Rebuild aggregate metric means across merged (previous + new) cases.
+    citation_scores = [
+        p.get("deepeval", {}).get("citation_support")
+        for p in per_case_results
+        if p.get("deepeval", {}).get("citation_support") is not None
+    ]
+    completeness_scores = [
+        p.get("deepeval", {}).get("answer_completeness")
+        for p in per_case_results
+        if p.get("deepeval", {}).get("answer_completeness") is not None
+    ]
+    ragas_means = {
+        name: (
+            sum(p.get("ragas", {}).get(name) for p in per_case_results if p.get("ragas", {}).get(name) is not None)
+            / max(1, sum(1 for p in per_case_results if p.get("ragas", {}).get(name) is not None))
+        )
+        for name in selected_metrics if name in ragas_metric_map
+    }
 
     result = {
         "schema_version": 1,
         "run_id": run_id,
         "run_started_at_utc": run_started_at,
-        "case_count": len(selected),
+        "case_count": len(per_case_results),
         "sample_seed": seed if limit is not None else None,
         "sample_strategy": "balanced by source_sample" if limit is not None else "all matching cases",
-        "case_ids": [str(row["case_id"]) for row in selected],
+        "case_ids": [str(p.get("case_id")) for p in per_case_results],
         "metrics": selected_metrics,
         "answer_file": str(answers_path),
         "provider": provider,
@@ -578,12 +673,27 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=Path("evals/quality_results.json"))
     parser.add_argument("--limit", type=int, default=None, help="Deterministically sample this many cases, balanced across source samples")
     parser.add_argument("--min-cases", type=int, default=50, help="Minimum number of matched cases required (the active golden set contains 50)")
+    parser.add_argument("--resume", action="store_true", help="Skip cases already present in --output and continue from there")
     parser.add_argument("--seed", type=int, default=20261120)
     parser.add_argument("--max-workers", type=int, default=1, help="Maximum concurrent RAGAS model calls; use 1 on resource-constrained machines")
     parser.add_argument("--provider", choices=("ollama", "opencode", "opencode-server", "gemini"), default=os.getenv("QUALITY_EVAL_PROVIDER", "ollama"), help="LLM and embedding provider")
     parser.add_argument("--metrics", nargs="+", choices=AVAILABLE_METRICS, default=None, help="Metrics to run (defaults to all RAGAS and DeepEval metrics)")
     args = parser.parse_args()
-    print(json.dumps(evaluate(args.golden, args.answers, args.output, args.limit, args.min_cases, args.seed, args.max_workers, args.provider, args.metrics), indent=2))
+    print(json.dumps(
+        evaluate(
+            args.golden,
+            args.answers,
+            args.output,
+            args.limit,
+            args.min_cases,
+            args.seed,
+            args.max_workers,
+            args.provider,
+            args.metrics,
+            resume=args.resume,
+        ),
+        indent=2,
+    ))
 
 
 if __name__ == "__main__":
