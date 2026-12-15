@@ -1,12 +1,8 @@
-# Byte-compiled / optimized / DLL files
+﻿# Python
 __pycache__/
 *.py[cod]
 *$py.class
-
-# C extensions
 *.so
-
-# Distribution / packaging
 .Python
 build/
 develop-eggs/
@@ -14,12 +10,13 @@ dist/
 downloads/
 eggs/
 .eggs/
-parts/
 lib/
 lib64/
-src/sdist/
+parts/
+sdist/
 var/
 wheels/
+pip-wheel-metadata/
 share/python-wheels/
 *.egg-info/
 .installed.cfg
@@ -47,7 +44,6 @@ coverage.xml
 *.py,cover
 .hypothesis/
 .pytest_cache/
-cover/
 
 # Translations
 *.mo
@@ -70,7 +66,6 @@ instance/
 docs/_build/
 
 # PyBuilder
-.pybuilder/
 target/
 
 # Jupyter Notebook
@@ -104,9 +99,6 @@ venv/
 ENV/
 env.bak/
 venv.bak/
-.venv312/
-.uv-cache-phase5/
-.uv-python-phase5/
 
 # Spyder project settings
 .spyderproject
@@ -126,9 +118,18 @@ dmypy.json
 # Pyre type checker
 .pyre/
 
-# VS Code
+# IDE
 .vscode/
-!.vscode/settings.json
+.idea/
+*.swp
+*.swo
+*~
+.project
+.pydevproject
+.settings/
+*.sublime-project
+*.sublime-workspace
+.vscode/settings.json
 !.vscode/launch.json
 !.vscode/extensions.json
 *.code-workspace
@@ -147,6 +148,12 @@ data/documents/
 data/chunks/
 data/indexes/
 data/eval/
+!data/eval/
+data/eval/*
+!data/eval/samples/
+data/eval/samples/*
+!data/eval/samples/smoke-v1.json
+!data/eval/samples/smoke-v1-relevance.json
 data/results/
 data/documents/.gitkeep
 
@@ -168,23 +175,3 @@ scripts/*.py
 .env
 .env.local
 .env.*.local
-
-# MCP client configs (personal)
-claude_desktop_config.json
-cursor_mcp_config.json
-
-# Clickhouse data
-clickhouse/
-
-# Temporary setup docs
-STEP4_MCP_INSPECTOR_AND_CLIENT_SETUP.md
-
-# uv cache
-.uv-cache*/
-.uv-python*/
-
-# DeepEval
-.deepeval/
-
-# IDE
-.idea/
