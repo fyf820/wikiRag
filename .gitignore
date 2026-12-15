@@ -168,6 +168,10 @@ evals/*
 !evals/test_fault_injection.py
 !evals/regenerate_gate_answers.py
 !evals/attacks.jsonl
+!evals/export_attacks_promptfoo.py
+!evals/promptfoo.attacks.yaml
+!evals/export_attacks_garak.py
+!evals/garak_attacks.txt
 
 # Scripts (phase-specific diagnostics)
 scripts/*.py
